@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mangga Sec - Interceptor Lab</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&display=swap');
+        
+        body {
+            font-family: 'Fira Code', monospace;
+            background-color: #050505;
+            color: #22c55e; /* text-green-500 */
+        }
+        
+        /* Custom scrollbar matrix style */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #000; border-left: 1px solid #166534; }
+        ::-webkit-scrollbar-thumb { background: #15803d; border-radius: 0px; }
+        ::-webkit-scrollbar-thumb:hover { background: #22c55e; }
+
+        .editor-textarea {
+            background-color: #0a0a0a;
+            color: #4ade80;
+            border: 1px solid #166534;
+            resize: none;
+            outline: none;
+        }
+        .editor-textarea:focus {
+            border-color: #22c55e;
+            box-shadow: 0 0 10px rgba(34, 197, 94, 0.2);
+        }
+
+        .tab-btn.active {
+            background-color: #166534;
+            color: #fff;
+            border-bottom: 2px solid #4ade80;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden selection:bg-green-900 selection:text-white">
+
+    <!-- Header -->
+    <header class="bg-black border-b border-green-800 p-3 flex justify-between items-center z-10">
+        <div class="flex items-center gap-3">
+            <div class="text-green-500 font-bold text-xl tracking-wider">
+                &gt;_ MANGGA_SEC<span class="animate-pulse">_</span>
+            </div>
+            <div class="text-xs text-green-800 bg-green-950 px-2 py-1 border border-green-900 rounded">
+                RAW REQUEST MODIFIER LAB
+            </div>
+        </div>
+        
+        <!-- Auth Selector -->
+        <div class="flex items-center gap-2 text-sm">
+            <span class="text-green-700">Cookie/Auth:</span>
+            <select id="auth-selector" onchange="app.changeAuth()" class="bg-black border border-green-800 text-green-400 p-1 outline-none">
+                <option value="2">Hacker (Anda) - ID: 2</option>
+                <option value="1">Admin - ID: 1</option>
+                <option value="none">Tanpa Login (Guest)</option>
+            </select>
+        </div>
+    </header>
+
+    <!-- Main Layout -->
+    <div class="flex flex-grow overflow-hidden">
+        
+        <!-- Sidebar: Challenges -->
+        <aside class="w-1/4 max-w-xs bg-black border-r border-green-800 flex flex-col">
+            <div class="p-3 border-b border-green-800 bg-green-950/30 font-bold text-green-400">
+                // TARGET ENDPOINTS
+            </div>
+            <div class="overflow-y-auto flex-grow p-2 space-y-1" id="challenges-list">
+                <!-- Rendered by JS -->
+            </div>
+        </aside>
+
+        <!-- Center: Request Editor -->
+        <main class="flex-1 flex flex-col border-r border-green-800">
+            <div class="p-2 border-b border-green-800 bg-black flex justify-between items-center">
+                <span class="text-sm font-bold text-green-600">HTTP REQUEST</span>
+                <button onclick="app.sendRequest()" class="bg-green-700 hover:bg-green-600 text-black font-bold py-1 px-4 rounded text-sm uppercase tracking-wide transition-colors">
+                    Send Request &gt;&gt;
+                </button>
+            </div>
+            <textarea id="req-editor" class="editor-textarea flex-grow p-4 text-sm font-mono whitespace-pre" spellcheck="false"></textarea>
+            
+            <!-- Hint Box -->
+            <div id="hint-box" class="h-32 bg-green-950/20 border-t border-green-800 p-3 text-xs text-green-300 overflow-y-auto">
+                Pilih endpoint di sebelah kiri untuk mulai.
+            </div>
+        </main>
+
+        <!-- Right: Response Viewer -->
+        <aside class="flex-1 flex flex-col bg-black">
+            <div class="flex border-b border-green-800 bg-black text-sm">
+                <button onclick="app.switchTab('raw')" id="tab-raw" class="tab-btn active px-4 py-2 hover:bg-green-900 transition-colors">Raw Response</button>
+                <button onclick="app.switchTab('render')" id="tab-render" class="tab-btn px-4 py-2 hover:bg-green-900 transition-colors">Rendered View</button>
+            </div>
+            
+            <!-- Raw Text Response -->
+            <textarea id="res-raw" class="editor-textarea flex-grow p-4 text-sm font-mono whitespace-pre text-gray-300" readonly></textarea>
+            
+            <!-- Rendered HTML Response (Isolated in iframe) -->
+            <div id="res-render" class="flex-grow hidden bg-white">
+                <iframe id="render-frame" class="w-full h-full border-0" sandbox="allow-scripts allow-same-origin"></iframe>
+            </div>
+        </aside>
+    </div>
+
+    <!-- Application Logic -->
+    <script>
+        // ==========================================
+        // MOCK DATABASE & SERVER STATE
+        // ==========================================
+        const db = {
+            users: [
+                { id: 1, name: "Admin Mangga", email: "admin@manggasec.com", password: "SuperSecretPassword123", role: "admin" },
+                { id: 2, name: "Hacker (Anda)", email: "hacker@evil.com", password: "password", role: "user" },
+                { id: 3, name: "Korban Budi", email: "budi@perusahaan.com", password: "password", role: "user" }
+            ],
+            reviews: ["Mangga harum manisnya enak! - Budi"],
+            messages: ["Tolong cek pesanan saya. - Anonim"],
+            invoices: [
+                { id: 8841, owner_id: 1, data: "Faktur #8841 - 100 Ton Mangga - Total: Rp 1.500.000.000" },
+                { id: 8842, owner_id: 2, data: "Faktur #8842 - 1 Dus Mangga - Total: Rp 150.000" },
+                { id: 8843, owner_id: 3, data: "Faktur #8843 - 50 Dus Mangga (Alamat: Jl. Rahasia) - Total: Rp 7.500.000" } 
+            ],
+            addresses: [
+                { id: 454, owner_id: 1, address: "Kantor Pusat Mangga Sec" },
+                { id: 455, owner_id: 2, address: "Markas Hacker" },
+                { id: 456, owner_id: 3, address: "Rumah Budi (Jangan Dihapus!)" }
+            ]
+        };
+
+        // ==========================================
+        // CHALLENGES DEFINITION
+        // ==========================================
+        const challenges = [
+            {
+                id: 'xss-low',
+                cat: 'XSS',
+                name: 'Low: Reflected XSS',
+                hint: '> VULN: Parameter "query" dipantulkan kembali tanpa sanitasi ke dalam tag HTML.<br>> GOAL: Sisipkan payload XSS (misal: <code>&lt;script&gt;alert(1)&lt;/script&gt;</code>) pada parameter URL.',
+                req: `GET /search?query=mangga HTTP/1.1\nHost: mangga.sec\nUser-Agent: Mozilla/5.0\nAccept: text/html`
+            },
+            {
+                id: 'xss-med',
+                cat: 'XSS',
+                name: 'Medium: Stored XSS',
+                hint: '> VULN: Filter keamanan hanya memblokir tag <code>&lt;script&gt;</code> secara spesifik. Tag lain diizinkan.<br>> GOAL: Gunakan tag alternatif seperti <code>&lt;img src=x onerror=alert(1)&gt;</code> pada parameter "review", lalu Send Request. Kemudian akses GET /product/review untuk melihat hasilnya di tab Rendered View.',
+                req: `POST /product/review HTTP/1.1\nHost: mangga.sec\nContent-Type: application/x-www-form-urlencoded\n\nreview=Mangga ini enak sekali!`
+            },
+            {
+                id: 'xss-crit',
+                cat: 'XSS',
+                name: 'Critical: Blind XSS',
+                hint: '> VULN: Pesan Contact Us masuk ke dashboard admin tanpa sanitasi HTML.<br>> GOAL: Kirim payload XSS di parameter "message". Kemudian ganti Auth menjadi Admin (di atas), dan kirim request <code>GET /admin</code> untuk menyimulasikan admin membuka dashboard.',
+                req: `POST /contact HTTP/1.1\nHost: mangga.sec\nContent-Type: application/x-www-form-urlencoded\n\nmessage=Halo admin, cek ini dong!`
+            },
+            {
+                id: 'idor-low',
+                cat: 'IDOR',
+                name: 'Low: Public Info Enum',
+                hint: '> VULN: Endpoint API mengambil data user berdasarkan urutan numerik.<br>> GOAL: Ganti parameter <code>id=1</code> menjadi <code>2</code> atau <code>3</code> untuk mengambil data pengguna lain.',
+                req: `GET /api/user?id=1 HTTP/1.1\nHost: api.mangga.sec\nAccept: application/json`
+            },
+            {
+                id: 'idor-med',
+                cat: 'IDOR',
+                name: 'Medium: Read Invoices',
+                hint: '> VULN: Sistem tidak mengecek kepemilikan faktur (Owner ID).<br>> GOAL: Anda (Hacker) memiliki faktur 8842. Ubah URL path menjadi <code>/invoices/download/8843</code> untuk mencuri faktur milik Budi.',
+                req: `GET /invoices/download/8842 HTTP/1.1\nHost: mangga.sec\nCookie: session_userId=2`
+            },
+            {
+                id: 'idor-high',
+                cat: 'IDOR',
+                name: 'High: Delete Address',
+                hint: '> VULN: Body JSON menerima ID alamat yang akan dihapus tanpa verifikasi kepemilikan.<br>> GOAL: Ubah <code>address_id</code> menjadi 456 (Milik Budi) untuk menghapusnya.',
+                req: `POST /api/address/delete HTTP/1.1\nHost: api.mangga.sec\nContent-Type: application/json\nCookie: session_userId=2\n\n{\n  "address_id": 455\n}`
+            },
+            {
+                id: 'idor-crit',
+                cat: 'IDOR',
+                name: 'Critical: Privilege Esc.',
+                hint: '> VULN: Endpoint update profil membaca parameter <code>user_id</code> dari request JSON, bukan dari sesi backend.<br>> GOAL: Ubah <code>user_id</code> menjadi 1 (Admin), dan ubah passwordnya untuk mengambil alih akun Admin!',
+                req: `POST /api/users/update HTTP/1.1\nHost: api.mangga.sec\nContent-Type: application/json\nCookie: session_userId=2\n\n{\n  "user_id": 2,\n  "email": "hacker@evil.com",\n  "password": "newpassword123"\n}`
+            },
+            {
+                id: 'custom',
+                cat: 'CUSTOM',
+                name: 'Custom Request...',
+                hint: '> Tulis HTTP Request Anda sendiri dari nol.',
+                req: `GET / HTTP/1.1\nHost: mangga.sec\nCookie: session_userId=2`
+            }
+        ];
+
+        // ==========================================
+        // CORE APPLICATION LOGIC
+        // ==========================================
+        const app = {
+            currentTab: 'raw',
+
+            init() {
+                this.renderChallenges();
+                this.loadChallenge('xss-low');
+                
+                // Hijack console alert inside iframe for visible feedback
+                window.addEventListener('message', function(e) {
+                    if (e.data && e.data.type === 'xss_alert') {
+                        alert("[XSS EXECUTED IN RENDERER]\nPayload: " + e.data.message);
+                    }
+                });
+            },
+
+            renderChallenges() {
+                const list = document.getElementById('challenges-list');
+                let html = '';
+                let lastCat = '';
+                challenges.forEach(c => {
+                    if (c.cat !== lastCat) {
+                        html += `<div class="text-xs font-bold text-green-700 mt-3 mb-1 pl-2 border-l-2 border-green-800">${c.cat}</div>`;
+                        lastCat = c.cat;
+                    }
+                    html += `<button onclick="app.loadChallenge('${c.id}')" class="w-full text-left px-3 py-2 text-sm text-green-500 hover:bg-green-900 hover:text-white rounded transition-colors focus:bg-green-800 focus:text-white">${c.name}</button>`;
+                });
+                list.innerHTML = html;
+            },
+
+            loadChallenge(id) {
+                const c = challenges.find(x => x.id === id);
+                if(!c) return;
+                
+                // Inject current cookie based on selector
+                let reqString = c.req;
+                const authId = document.getElementById('auth-selector').value;
+                if (authId !== 'none' && !reqString.includes('Cookie:')) {
+                    const lines = reqString.split('\n');
+                    lines.splice(2, 0, `Cookie: session_userId=${authId}`);
+                    reqString = lines.join('\n');
+                } else if (authId !== 'none' && reqString.includes('Cookie: session_userId=')) {
+                    reqString = reqString.replace(/session_userId=\d+/, `session_userId=${authId}`);
+                }
+
+                document.getElementById('req-editor').value = reqString;
+                document.getElementById('hint-box').innerHTML = c.hint;
+                
+                // Clear response
+                document.getElementById('res-raw').value = '';
+                document.getElementById('render-frame').srcdoc = '';
+            },
+
+            changeAuth() {
+                // Refresh the current request block cookie
+                const editor = document.getElementById('req-editor');
+                let reqString = editor.value;
+                const authId = document.getElementById('auth-selector').value;
+                
+                if (reqString.includes('Cookie: session_userId=')) {
+                    if (authId === 'none') {
+                        reqString = reqString.replace(/Cookie: session_userId=\d+\n?/, '');
+                    } else {
+                        reqString = reqString.replace(/session_userId=\d+/, `session_userId=${authId}`);
+                    }
+                } else if (authId !== 'none') {
+                    const lines = reqString.split('\n');
+                    // Insert cookie after Host if exists, or at line 2
+                    let insertIdx = 1;
+                    if(lines.length > 1 && lines[1].startsWith('Host:')) insertIdx = 2;
+                    lines.splice(insertIdx, 0, `Cookie: session_userId=${authId}`);
+                    reqString = lines.join('\n');
+                }
+                editor.value = reqString;
+            },
+
+            switchTab(tab) {
+                this.currentTab = tab;
+                document.getElementById('tab-raw').classList.remove('active');
+                document.getElementById('tab-render').classList.remove('active');
+                document.getElementById('res-raw').classList.add('hidden');
+                document.getElementById('res-render').classList.add('hidden');
+
+                document.getElementById('tab-' + tab).classList.add('active');
+                
+                if (tab === 'raw') {
+                    document.getElementById('res-raw').classList.remove('hidden');
+                } else {
+                    document.getElementById('res-render').classList.remove('hidden');
+                }
+            },
+
+            // SIMULATED HTTP PARSER
+            parseRawRequest(rawText) {
+                const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+                if (lines.length === 0) return null;
+
+                const firstLine = lines[0].trim().split(' ');
+                const method = firstLine[0];
+                const url = firstLine[1] || '/';
+                const [path, queryString] = url.split('?');
+
+                const headers = {};
+                let isBody = false;
+                let bodyStr = '';
+
+                for (let i = 1; i < lines.length; i++) {
+                    const line = lines[i];
+                    if (isBody) {
+                        bodyStr += line + '\n';
+                    } else if (line.trim() === '') {
+                        isBody = true;
+                    } else {
+                        const colonIdx = line.indexOf(':');
+                        if (colonIdx > -1) {
+                            const key = line.substring(0, colonIdx).trim().toLowerCase();
+                            const val = line.substring(colonIdx + 1).trim();
+                            headers[key] = val;
+                        }
+                    }
+                }
+
+                // Parse Query
+                const query = {};
+                if (queryString) {
+                    queryString.split('&').forEach(p => {
+                        const [k, v] = p.split('=');
+                        if(k) query[k] = decodeURIComponent(v || '');
+                    });
+                }
+
+                // Parse Body
+                let bodyObj = {};
+                bodyStr = bodyStr.trim();
+                if (bodyStr.startsWith('{')) {
+                    try { bodyObj = JSON.parse(bodyStr); } catch(e) {}
+                } else if (bodyStr) {
+                    bodyStr.split('&').forEach(p => {
+                        const [k, v] = p.split('=');
+                        if(k) bodyObj[k] = decodeURIComponent(v || '');
+                    });
+                }
+
+                // Parse Mock Cookie Auth
+                let userId = null;
+                if (headers['cookie'] && headers['cookie'].includes('session_userId=')) {
+                    const match = headers['cookie'].match(/session_userId=(\d+)/);
+                    if (match) userId = parseInt(match[1]);
+                }
+
+                return { method, path, query, headers, body: bodyObj, rawBody: bodyStr, userId };
+            },
+
+            // SIMULATED BACKEND SERVER
+            sendRequest() {
+                const rawReq = document.getElementById('req-editor').value;
+                const req = this.parseRawRequest(rawReq);
+                if (!req) return;
+
+                let statusCode = 404;
+                let statusText = 'Not Found';
+                let resHeaders = { 'Server': 'ManggaSec/1.0', 'Content-Type': 'text/html; charset=UTF-8' };
+                let resBody = '<h1>404 Not Found</h1>';
+
+                const currentUser = db.users.find(u => u.id === req.userId);
+
+                try {
+                    // --- ROUTING MOCK BACKEND ---
+                    
+                    if (req.method === 'GET' && req.path === '/') {
+                        statusCode = 200; statusText = 'OK';
+                        resBody = `<h1>Selamat Datang di API Mangga Sec</h1><p>Gunakan endpoint yang tersedia.</p>`;
+                    }
+                    
+                    // [1] XSS LOW
+                    else if (req.method === 'GET' && req.path === '/search') {
+                        statusCode = 200; statusText = 'OK';
+                        const q = req.query.query || '';
+                        // VULNERABILITY: Unescaped Reflected XSS
+                        resBody = `
+                            <h2>Hasil Pencarian</h2>
+                            <div style="background:#f4f4f4; padding:10px; border:1px solid #ccc;">
+                                <h3>Menampilkan hasil untuk: ${q}</h3>
+                                <p>Tidak ada produk ditemukan.</p>
+                            </div>
+                        `;
+                    }
+
+                    // [2] XSS MEDIUM (Store)
+                    else if (req.method === 'POST' && req.path === '/product/review') {
+                        let text = req.body.review || '';
+                        // VULNERABILITY: Weak Filter, allows <img>, <svg>, etc.
+                        text = text.replace(/<script>/ig, ""); 
+                        text = text.replace(/<\/script>/ig, "");
+                        
+                        db.reviews.push(text);
+                        statusCode = 302; statusText = 'Found';
+                        resHeaders['Location'] = '/product/review';
+                        resBody = 'Redirecting to /product/review...';
+                    }
+                    // [2.1] XSS MEDIUM (View)
+                    else if (req.method === 'GET' && req.path === '/product/review') {
+                        statusCode = 200; statusText = 'OK';
+                        const reviewsHtml = db.reviews.map(r => `<div style="border-bottom:1px solid #ccc; padding:10px;">${r}</div>`).join('');
+                        resBody = `<h2>Ulasan Produk</h2><div style="border:1px solid #000;">${reviewsHtml}</div>`;
+                    }
+
+                    // [3] XSS CRITICAL (Blind - Store)
+                    else if (req.method === 'POST' && req.path === '/contact') {
+                        const msg = req.body.message || '';
+                        db.messages.push(msg);
+                        statusCode = 200; statusText = 'OK';
+                        resBody = `<h3>Sukses</h3><p>Pesan telah dikirim ke dashboard Admin.</p>`;
+                    }
+                    // [3.1] XSS CRITICAL (Blind - Admin View)
+                    else if (req.method === 'GET' && req.path === '/admin') {
+                        if (!currentUser || currentUser.role !== 'admin') {
+                            statusCode = 403; statusText = 'Forbidden';
+                            resBody = '<h1>403 Forbidden</h1><p>Anda bukan Admin.</p>';
+                        } else {
+                            statusCode = 200; statusText = 'OK';
+                            // VULNERABILITY: No sanitization in admin panel
+                            const msgs = db.messages.map(m => `<div style="background:#ffeeee; padding:10px; margin:5px 0;">💌 ${m}</div>`).join('');
+                            resBody = `<h2 style="color:red;">Dashboard Admin ManggaSec</h2>${msgs}`;
+                        }
+                    }
+
+                    // [4] IDOR LOW
+                    else if (req.method === 'GET' && req.path === '/api/user') {
+                        resHeaders['Content-Type'] = 'application/json';
+                        const id = parseInt(req.query.id);
+                        const targetUser = db.users.find(u => u.id === id);
+                        if (targetUser) {
+                            statusCode = 200; statusText = 'OK';
+                            resBody = JSON.stringify({ id: targetUser.id, name: targetUser.name, role: targetUser.role }, null, 2);
+                        } else {
+                            statusCode = 404; statusText = 'Not Found';
+                            resBody = JSON.stringify({ error: "User not found" });
+                        }
+                    }
+
+                    // [5] IDOR MEDIUM
+                    else if (req.method === 'GET' && req.path.startsWith('/invoices/download/')) {
+                        if (!currentUser) {
+                            statusCode = 401; statusText = 'Unauthorized';
+                            resBody = '<h1>401 Unauthorized</h1>';
+                        } else {
+                            const invoiceId = parseInt(req.path.split('/').pop());
+                            const invoice = db.invoices.find(i => i.id === invoiceId);
+                            // VULNERABILITY: Missing ownership check
+                            if (invoice) {
+                                statusCode = 200; statusText = 'OK';
+                                resBody = `
+                                    <div style="border:3px dashed #000; padding:20px; background:#fff; color:#000;">
+                                        <h1>FAKTUR RAHASIA</h1>
+                                        <h2>${invoice.data}</h2>
+                                        <p>Owner ID: ${invoice.owner_id}</p>
+                                    </div>
+                                `;
+                            } else {
+                                statusCode = 404; statusText = 'Not Found';
+                                resBody = 'Faktur tidak ditemukan.';
+                            }
+                        }
+                    }
+
+                    // [6] IDOR HIGH
+                    else if (req.method === 'POST' && req.path === '/api/address/delete') {
+                        resHeaders['Content-Type'] = 'application/json';
+                        if (!currentUser) {
+                            statusCode = 401; statusText = 'Unauthorized';
+                            resBody = JSON.stringify({ error: "Unauthorized" });
+                        } else {
+                            const targetId = parseInt(req.body.address_id);
+                            // VULNERABILITY: Missing ownership check
+                            const idx = db.addresses.findIndex(a => a.id === targetId);
+                            if (idx !== -1) {
+                                db.addresses.splice(idx, 1);
+                                statusCode = 200; statusText = 'OK';
+                                resBody = JSON.stringify({ success: true, message: `Alamat ID ${targetId} berhasil dihapus dari sistem.` });
+                            } else {
+                                statusCode = 404; statusText = 'Not Found';
+                                resBody = JSON.stringify({ error: "Address not found" });
+                            }
+                        }
+                    }
+
+                    // [7] IDOR CRITICAL
+                    else if (req.method === 'POST' && req.path === '/api/users/update') {
+                        resHeaders['Content-Type'] = 'application/json';
+                        if (!currentUser) {
+                            statusCode = 401; statusText = 'Unauthorized';
+                            resBody = JSON.stringify({ error: "Unauthorized" });
+                        } else {
+                            // VULNERABILITY: Taking user_id from payload instead of session
+                            const targetId = parseInt(req.body.user_id);
+                            const targetUser = db.users.find(u => u.id === targetId);
+                            if (targetUser) {
+                                targetUser.email = req.body.email || targetUser.email;
+                                targetUser.password = req.body.password || targetUser.password;
+                                statusCode = 200; statusText = 'OK';
+                                resBody = JSON.stringify({ 
+                                    success: true, 
+                                    message: `Profil ID ${targetId} telah diubah.`,
+                                    debug_new_data: { email: targetUser.email, password: targetUser.password }
+                                }, null, 2);
+                            } else {
+                                statusCode = 404; statusText = 'Not Found';
+                                resBody = JSON.stringify({ error: "User not found" });
+                            }
+                        }
+                    }
+
+                } catch (e) {
+                    statusCode = 500; statusText = 'Internal Server Error';
+                    resBody = e.message;
+                }
+
+                this.renderResponse(statusCode, statusText, resHeaders, resBody);
+            },
+
+            renderResponse(status, statusText, headers, body) {
+                // Build Raw HTTP Response String
+                let rawRes = `HTTP/1.1 ${status} ${statusText}\n`;
+                for (const [k, v] of Object.entries(headers)) {
+                    rawRes += `${k}: ${v}\n`;
+                }
+                rawRes += `Content-Length: ${body.length}\n\n`;
+                rawRes += body;
+
+                document.getElementById('res-raw').value = rawRes;
+
+                // Build Rendered iframe content
+                const iframe = document.getElementById('render-frame');
+                if (headers['Content-Type'].includes('text/html')) {
+                    // Inject script to hijack alert() so it shows outside the iframe sandbox securely
+                    const alertHijack = `<script>window.alert = function(msg) { window.parent.postMessage({type: 'xss_alert', message: msg}, '*'); };<\/script>`;
+                    iframe.srcdoc = alertHijack + body;
+                } else {
+                    iframe.srcdoc = `<pre style="font-family:monospace; padding:10px;">${body}</pre>`;
+                }
+            }
+        };
+
+        // Initialize App on load
+        window.onload = () => {
+            app.init();
+        };
+    </script>
+</body>
+</html>
